@@ -51,14 +51,24 @@ test('文章を解析して確認・加熱条件も登録できる',async({page}
   await page.goto('/')
   await registration(page).click()
   await page.getByRole('button',{name:/文章を貼り付け/}).click()
-  await page.getByLabel('レシピの文章').fill('# 冷凍ポテト\n人数：2人分\n## 調味料\n- 油 小さじ1/2\n## 加熱条件\n予熱：なし\n180℃ 10分')
+  await page.getByLabel('レシピの文章').fill('# 冷凍ポテト\n人数：2人分\n## 材料\n- 味の素 2振り\n- テーブルコショウ 少々\n- 自家製ミックス 3g\n## 調味料\n- 油 小さじ1/2\n## 加熱条件\n予熱：なし\n180℃ 10分')
   await page.getByRole('button',{name:'解析して内容を確認'}).click()
   await expect(page.getByLabel('料理名（必須）')).toHaveValue('冷凍ポテト')
-  await expect(page.getByLabel('数量',{exact:true})).toHaveValue('1/2')
+  const ingredients=page.locator('section').filter({has:page.getByRole('heading',{name:'材料',exact:true})})
+  const seasonings=page.locator('section').filter({has:page.getByRole('heading',{name:'調味料',exact:true})})
+  await expect(seasonings.getByLabel('名称')).toHaveCount(3)
+  await expect(seasonings.getByLabel('名称').first()).toHaveValue('味の素')
+  await expect(seasonings.getByLabel('名称').nth(1)).toHaveValue('テーブルコショウ')
+  await expect(seasonings.getByLabel('数量',{exact:true}).last()).toHaveValue('1/2')
+  await ingredients.getByLabel('区分').selectOption('調味料')
+  await expect(ingredients.getByLabel('名称')).toHaveCount(0)
+  await expect(seasonings.getByLabel('名称').last()).toHaveValue('自家製ミックス')
+  await expect(seasonings.getByLabel('数量',{exact:true}).last()).toHaveValue('3')
   await expect(page.getByLabel('温度（℃）')).toHaveValue('180')
   await page.getByLabel('使用機器').fill('COSORI 4.7L')
   await page.getByRole('button',{name:'保存',exact:true}).click()
   await expect(page.getByText('COSORI 4.7L',{exact:true})).toBeVisible()
+  await expect(page.locator('.ingredient-section').filter({hasText:'調味料'}).getByText('自家製ミックス')).toBeVisible()
 })
 test('人数と食材重量を換算し、調理状態と記録を保存する',async({page})=>{
   await page.goto('/')
@@ -161,7 +171,7 @@ test('複数画像の日本語OCRを初回オンライン・再起動後オフ�
   const generate=async(lines:string[])=>{
     const base64=await page.evaluate(lines=>{
       const canvas=document.createElement('canvas')
-      canvas.width=1040;canvas.height=340
+      canvas.width=1040;canvas.height=Math.max(340,lines.length*77+22)
       const ctx=canvas.getContext('2d')!
       ctx.fillStyle='white';ctx.fillRect(0,0,1040,340);ctx.fillStyle='black'
       ctx.font='56px "Noto Sans CJK JP", sans-serif'
@@ -170,7 +180,7 @@ test('複数画像の日本語OCRを初回オンライン・再起動後オフ�
     },lines)
     return {name:'recipe-'+lines.length+'.png',mimeType:'image/png',buffer:Buffer.from(base64,'base64')}
   }
-  const images=[await generate(['料理名：鶏肉の照り焼き','材料','鶏もも肉 300g','玉ねぎ 1個']),await generate(['作り方','フライパンで焼く。','温度 180℃']) ]
+  const images=[await generate(['料理名：鶏肉の照り焼き','材料','鶏もも肉 300g','玉ねぎ 1個','味の素 少々','テーブルコショウ 2振']),await generate(['作り方','フライパンで焼く。','温度 180℃']) ]
   await page.getByLabel('画像を選択',{exact:true}).setInputFiles(images)
   await expect(page.locator('.import-grid .photo')).toHaveCount(2)
   await page.locator('.import-grid').getByRole('button',{name:'下へ移動'}).first().click()
@@ -191,6 +201,9 @@ test('複数画像の日本語OCRを初回オンライン・再起動後オフ�
   await page.getByRole('button',{name:'解析して内容を確認'}).click()
   await expect(page.locator('.review-images img')).toHaveCount(2)
   await expect(page.getByLabel('料理名（必須）')).not.toHaveValue('')
+  const seasonings=page.locator('section').filter({has:page.getByRole('heading',{name:'調味料',exact:true})})
+  await expect(seasonings.getByLabel('名称').first()).toHaveValue('味の素')
+  await expect(seasonings.getByLabel('名称').last()).toHaveValue('テーブルコショウ')
   await page.evaluate(()=>navigator.serviceWorker.ready)
   await context.setOffline(true)
   await page.goto('/#image')

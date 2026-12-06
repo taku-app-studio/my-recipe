@@ -39,6 +39,9 @@ export function IngredientEditor({item,index,length,onChange,onMove,onRemove}: {
 }) {
   return <div className="inner-panel"><div className="section-title"><strong>{item.kind} {index+1}</strong><Reorder {...{index,length,onMove,onRemove}}/></div>
     <div className="form-grid ingredient-fields">
+      <Field label="区分"><select value={item.kind} onChange={e=>onChange({...item,kind:e.target.value as Ingredient['kind']})}>
+        <option>材料</option><option>調味料</option>
+      </select></Field>
       <TextField label="名称" value={item.name} onChange={name=>onChange({...item,name})}/>
       <TextField label="数量" value={item.quantity} placeholder="1/2、100〜150" onChange={quantity=>onChange({...item,quantity})}/>
       <Field label="単位"><input list="units" value={item.unit} onChange={e=>onChange({...item,unit:e.target.value})}/></Field>

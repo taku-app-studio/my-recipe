@@ -56,6 +56,27 @@ describe('取り込みと検索',()=>{
     expect(duplicates(['山椒ひとつまみ\nしょうゆ', 'しょうゆ\n長ねぎ半分'])).toEqual(['しょうゆ'])
     expect(safeUrl('javascript:alert(1)')).toBe('')
   })
+  it('混在した材料欄から味の素とテーブルコショウを調味料として取り込む',()=>{
+    const recipe=parseRecipe([
+      '# 卵炒め','## 材料・調味料（2人分）','- 卵 2個','- 味の素® … ３振り',
+      '- テーブルコショウ少々','- テーブルこしょー ひと振り','- 味の素の冷凍餃子 1袋',
+    ].join('\n'))
+    expect(recipe.diners).toBe('2')
+    expect(recipe.ingredients.map(({kind,name,quantity,unit})=>[kind,name,quantity,unit])).toEqual([
+      ['材料','卵','2','個'],['調味料','味の素®','3','振'],['調味料','テーブルコショウ','','少々'],
+      ['調味料','テーブルこしょー','1','振'],['材料','味の素の冷凍餃子','1','袋'],
+    ])
+    expect(recipe.unclassified).toBe('')
+  })
+  it('見出しのない表と分量が空欄の調味料を取り込む',()=>{
+    const recipe=parseRecipe('# 炒め物\n| S&B ﾃｰ ﾌﾞﾙｺｼｮｰ | 2〜3ふり |\n味 の 素\n| 醤油 | 小さじ1/2 |\n不明な項目')
+    expect(recipe.ingredients).toMatchObject([
+      {kind:'調味料',name:'S&B テーブルコショー',quantity:'2〜3',unit:'振'},
+      {kind:'調味料',name:'味の素',quantity:'',unit:''},
+      {kind:'調味料',name:'醤油',quantity:'1/2',unit:'小さじ'},
+    ])
+    expect(recipe.unclassified).toBe('不明な項目')
+  })
 })
 describe('バックアップ',()=>{
   it('写真・下書きを含むJSONを復元する',()=>{

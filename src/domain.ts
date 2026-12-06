@@ -79,9 +79,23 @@ const numberPattern = String.raw`(?:\d+\s*(?:と\s*|\s+)\d+\s*\/\s*\d+|\d+\s*\/\
 const quantityPattern = numberPattern + '(?:\\s*[~〜–—-]\\s*' + numberPattern + ')?'
 const quantityUnit = new RegExp('^(' + quantityPattern + ')\\s*(' + unitPattern + ')?$', 'i')
 const spoonFirst = new RegExp('^(大さじ|小さじ)\\s*(' + quantityPattern + ')$')
-const trailing = new RegExp('^(.+?)[\\s:・…]*((?:大さじ|小さじ)\\s*' + quantityPattern + '|' + quantityPattern + '\\s*(?:' + unitPattern + ')|適量|少々|ひとつまみ)$','i')
+const trailing = new RegExp('^(.+?)(?:[\\s:・…]|\\.{2,})*((?:大さじ|小さじ)\\s*' + quantityPattern + '|' + quantityPattern + '\\s*(?:' + unitPattern + ')|適量|少々|ひとつまみ)$','i')
+const seasonings = new Set([
+  '味の素','うま味調味料','うまみ調味料','旨味調味料','しょうゆ','醤油','砂糖','塩','食塩',
+  'みりん','本みりん','酒','料理酒','酢','米酢','油','ごま油','さらだ油','おりーぶ油',
+])
+function isSeasoning(name:string) {
+  const label = normalized(name.replace(/[®™「」『』]/g,'')).replace(/\s+/g,'')
+    .replace(/[ァ-ヶ]/g,letter=>String.fromCharCode(letter.charCodeAt(0)-0x60))
+  return seasonings.has(label) ||
+    /^(?:s&b|えすびー|gaban|ぎゃばん)?(?:てーぶる|黒|白|粗びき|粗挽き|あらびき|塩)?(?:こしょう|こしょー|胡椒|胡しょう)$/.test(label) ||
+    /^(?:ぶらっく|ほわいと)ぺっぱー$/.test(label)
+}
+function normalizeShakes(value:string) {
+  return value.replace(/(?:ひと|一)\s*(?:振り?|ふり)$/,'1振').replace(/(\d)\s*(?:振り|ふり)$/,'$1振')
+}
 function parseAmount(input: string): [string,string] | null {
-  const value = input.trim().normalize('NFKC').replace(/⁄/g,'/')
+  const value = normalizeShakes(input.trim().normalize('NFKC').replace(/⁄/g,'/'))
   if (['適量','少々','ひとつまみ'].includes(value)) return ['',value]
   const first = value.match(spoonFirst)
   const second = value.match(quantityUnit)
@@ -95,15 +109,15 @@ function parseIngredient(line: string, kind: Ingredient['kind']): Ingredient | n
   if (row.length > 1 && row.every(x => /^:?-+:?$/.test(x))) return null
   const item = newIngredient(kind)
   if (row.length > 1) {
-    const amount = parseAmount(row[1])
+    const amount = !row[1] && isSeasoning(row[0]) ? ['', ''] : parseAmount(row[1])
     if (!row[0] || !amount) return null
     const separateUnit = row.length > 2 && units.includes(row[2]) && !amount[1]
     return {...item,name:row[0],quantity:amount[0],unit:separateUnit ? row[2] : amount[1],note:row.slice(separateUnit ? 3 : 2).filter(Boolean).join(' / ')}
   }
   const note = clean.match(/\s*\(([^)]+)\)$/)
   const body = note ? clean.slice(0,note.index).trim() : clean
-  const split = body.match(trailing)
-  if (!split) return null
+  const split = normalizeShakes(body).match(trailing)
+  if (!split) return isSeasoning(body) ? {...item,name:body,note:note?.[1] ?? ''} : null
   const amount = parseAmount(split[2])
   if (!amount) return null
   return {...item,name:split[1].replace(/[\s:・…]+$/g,''),quantity:amount[0],unit:amount[1],note:note?.[1] ?? ''}
@@ -137,10 +151,10 @@ export function parseRecipe(text: string): Recipe {
   let section = '', group = '', previousStep = false
   for (const raw of text.split(/\r?\n/)) {
     const original = raw.trim()
-    const line = original.normalize('NFKC').replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]) +(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu,'$1').replace(/^#{1,6}\s*/,'').replace(/^(?:[-*・•]\s*)/,'').replace(/\*\*/g,'').trim()
+    const line = original.normalize('NFKC').replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々]) +(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々])/gu,'$1').replace(/^#{1,6}\s*/,'').replace(/^(?:[-*・•]\s*)/,'').replace(/\*\*/g,'').trim()
     if (!line || /^[-=_]{3,}$/.test(line) || /^\|?\s*[:\s|-]+\|?$/.test(line)) continue
     const heading = line.replace(/^【|】$/g,'').replace(/[:：]\s*$/,'')
-    const ingredientHeading = heading.match(/^(材料|食材)(?:\s*[（(]?\s*(\d+(?:\.\d+)?)\s*人(?:前|分)?\s*[）)]?)?$/)
+    const ingredientHeading = heading.match(/^(材料(?:[・/]調味料)?|食材)(?:\s*[（(]?\s*(\d+(?:\.\d+)?)\s*人(?:前|分)?\s*[）)]?)?$/)
     if (ingredientHeading) {
       section = '材料'; group = ''
       if (ingredientHeading[2]) recipe.diners = ingredientHeading[2]
@@ -187,13 +201,14 @@ export function parseRecipe(text: string): Recipe {
       previousStep = true; continue
     }
     if (section === 'コツ') {tips.push(line); continue}
-    if (!recipe.title && !section && (/^#\s/.test(original) || !/^[・*|-]/.test(original) && line.length <= 60 && !parseIngredient(line,'材料'))) {
+    const item = !section || section === '材料' || section === '調味料'
+      ? parseIngredient(line,section === '調味料' ? '調味料' : '材料') : null
+    if (!recipe.title && !section && (/^#\s/.test(original) || !/^[・*|-]/.test(original) && line.length <= 60 && !item)) {
       recipe.title = line; continue
     }
-    if (section === '材料' || section === '調味料' || !section) {
-      const inferredSeasoning = !section && /^(しょうゆ|醤油|砂糖|塩|みりん|こしょう|酒|酢|油)\s/.test(line)
-      const item = parseIngredient(line, section === '調味料' || inferredSeasoning ? '調味料' : '材料')
-      if (item) {recipe.ingredients.push({...item,group}); continue}
+    if (item) {
+      recipe.ingredients.push({...item,kind:isSeasoning(item.name) ? '調味料' : item.kind,group})
+      continue
     }
     unknown.push(original)
   }
